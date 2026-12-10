@@ -12,7 +12,7 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
     // Замени на HTTPS-адрес своего сервера.
-    private val SERVER_BASE_URL = "https://CHANGE-ME.example"
+    private val SERVER_BASE_URL = "https://android-anticheat.onrender.com"
     private val games = listOf(
         "com.dts.freefireth" to "Free Fire",
         "com.dts.freefiremax" to "Free Fire MAX"
