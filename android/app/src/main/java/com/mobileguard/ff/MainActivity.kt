@@ -34,7 +34,7 @@ class MainActivity : Activity() {
             text = "Проверка доступных сведений об установленных приложениях. Это не гарантирует обнаружение всех читов. Отчёт отправится администратору только после согласия."
             textSize = 16f
         })
-        val token = EditText(this).apply { hint = "Токен проверки"; singleLine = true }
+        val token = EditText(this).apply { hint = "Токен проверки"; maxLines = 1 }
         val consent = CheckBox(this).apply {
             text = "Согласен отправить сведения об установленных приложениях и игре администратору"
         }
