@@ -161,11 +161,16 @@ def report(report_id):
     <h1>Отчёт #{{rid}}</h1><p>Получен: {{date}}</p>
     <h2>Устройство</h2><pre>{{device}}</pre>
     <h2>Free Fire / MAX</h2><pre>{{games}}</pre>
+    <h2>Сканирование файлов игры</h2><pre>{{file_scan}}</pre>
     <h2>Эвристические совпадения — не доказательство читерства</h2><pre>{{flags}}</pre>
     <p>Установлено приложений: {{count}}</p><p>{{limits}}</p><a href='/admin'>Назад</a>
     """, rid=report_id, date=row["received_at"],
         device=json.dumps(p.get("device", {}), ensure_ascii=False, indent=2),
         games=json.dumps(p.get("games", []), ensure_ascii=False, indent=2),
+        file_scan=json.dumps(
+            p.get("сканирование_папки_игры", {"статус": "В этом отчёте сканирование отсутствует"}),
+            ensure_ascii=False, indent=2
+        ),
         flags=json.dumps(p.get("heuristic_flags", []), ensure_ascii=False, indent=2),
         count=p.get("installed_app_count", "?"), limits=p.get("limitations", ""))
 if __name__ == "__main__":
