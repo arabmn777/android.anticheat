@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
@@ -75,6 +76,38 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun getGameSignatureSha256(packageName: String): String? {
+        return try {
+            val info = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                packageManager.getPackageInfo(
+                    packageName,
+                    PackageManager.GET_SIGNING_CERTIFICATES
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(
+                    packageName,
+                    PackageManager.GET_SIGNATURES
+                )
+            }
+
+            val signatures = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                info.signingInfo?.apkContentsSigners
+            } else {
+                @Suppress("DEPRECATION")
+                info.signatures
+            }
+
+            signatures?.firstOrNull()?.let { signature ->
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(signature.toByteArray())
+                digest.joinToString("") { "%02X".format(it) }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun buildReport(token: String): JSONObject {
         val pm = packageManager
         val installed = pm.getInstalledApplications(PackageManager.GET_META_DATA)
@@ -118,6 +151,9 @@ class MainActivity : Activity() {
             if (info != null) {
                 item.put("version_name", info.versionName ?: "unknown")
                 item.put("version_code", if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong())
+
+                val signatureHash = getGameSignatureSha256(pkg)
+                item.put("signature_sha256", signatureHash ?: JSONObject.NULL)
             }
             gameResults.put(item)
         }
