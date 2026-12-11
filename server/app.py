@@ -17,6 +17,9 @@ def connect():
 with connect() as c:
     c.execute("CREATE TABLE IF NOT EXISTS checks (token TEXT PRIMARY KEY, created_at TEXT, label TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT, received_at TEXT, payload TEXT)")
+    columns = [row[1] for row in c.execute("PRAGMA table_info(checks)").fetchall()]
+    if "active" not in columns:
+        c.execute("ALTER TABLE checks ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
 
 def admin_only(fn):
     @wraps(fn)
@@ -49,13 +52,54 @@ def logout():
 def admin():
     with connect() as c:
         rows = c.execute("SELECT * FROM reports ORDER BY id DESC").fetchall()
-    table = "".join(
-        f"<tr><td>{r['received_at']}</td><td>{r['token']}</td><td><a href='/report/{r['id']}'>отчёт #{r['id']}</a></td></tr>"
-        for r in rows
-    )
-    return f"""<h1>MobileGuard FF</h1><a href='/logout'>Выйти</a>
-    <form method=post action='/create'><input name=label placeholder='Игрок / примечание'><button>Создать токен проверки</button></form>
-    <h2>Отчёты</h2><table border=1 cellpadding=6><tr><th>Дата</th><th>Токен</th><th></th></tr>{table}</table>"""
+        tokens = c.execute("SELECT * FROM checks ORDER BY created_at DESC").fetchall()
+
+    return render_template_string("""
+    <h1>MobileGuard FF</h1>
+    <a href="/logout">Выйти</a>
+
+    <h2>Создать токен</h2>
+    <form method="post" action="/create">
+        <input name="label" placeholder="Игрок / примечание">
+        <button>Создать токен</button>
+    </form>
+
+    <h2>Токены</h2>
+    <table border="1" cellpadding="6">
+    <tr><th>Название</th><th>Статус</th><th>Действие</th></tr>
+    {% for t in tokens %}
+    <tr>
+        <td>{{ t['label'] }}</td>
+        <td>{{ 'Активен' if t['active'] else 'Отозван' }}</td>
+        <td>
+        {% if t['active'] %}
+        <form method="post" action="{{ url_for('revoke', token=t['token']) }}">
+            <button>Отозвать</button>
+        </form>
+        {% else %} — {% endif %}
+        </td>
+    </tr>
+    {% endfor %}
+    </table>
+
+    <h2>Отчёты</h2>
+    <table border="1" cellpadding="6">
+    <tr><th>Дата</th><th>Токен</th><th>Отчёт</th></tr>
+    {% for r in rows %}
+    <tr><td>{{ r['received_at'] }}</td><td>{{ r['token'] }}</td>
+    <td><a href="{{ url_for('report', report_id=r['id']) }}">Отчёт #{{ r['id'] }}</a></td></tr>
+    {% endfor %}
+    </table>
+    """, rows=rows, tokens=tokens)
+
+
+@app.post("/revoke/<token>")
+@admin_only
+def revoke(token):
+    with connect() as c:
+        c.execute("UPDATE checks SET active=0 WHERE token=?", (token,))
+    return redirect(url_for("admin"))
+
 
 @app.post("/create")
 @admin_only
@@ -63,7 +107,7 @@ def create():
     token = secrets.token_urlsafe(18)
     label = request.form.get("label", "Игрок")[:100]
     with connect() as c:
-        c.execute("INSERT INTO checks VALUES (?, ?, ?)", (token, datetime.now(timezone.utc).isoformat(), label))
+        c.execute("INSERT INTO checks (token, created_at, label, active) VALUES (?, ?, ?, 1)", (token, datetime.now(timezone.utc).isoformat(), label))
     return f"Токен создан: <b>{token}</b><p>Введи его в приложении игрока.</p><a href='/admin'>Назад</a>"
 
 @app.post("/api/mobile-report")
@@ -93,7 +137,7 @@ def mobile_report():
         return jsonify(error="too_many_apps"), 400
 
     with connect() as c:
-        if not c.execute("SELECT 1 FROM checks WHERE token=?", (token,)).fetchone():
+        if not c.execute("SELECT 1 FROM checks WHERE token=? AND active=1", (token,)).fetchone():
             return jsonify(error="invalid_token"), 403
 
         c.execute(
