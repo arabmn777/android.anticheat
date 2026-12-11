@@ -1,6 +1,9 @@
 package com.mobileguard.ff
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
 import android.os.Bundle
 import android.content.pm.PackageManager
 import android.widget.*
@@ -12,6 +15,8 @@ import java.security.MessageDigest
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
+    private val PICK_GAME_FOLDER = 1001
+    private var selectedTreeUri: Uri? = null
     // Замени на HTTPS-адрес своего сервера.
     private val SERVER_BASE_URL = "https://android-anticheat.onrender.com"
     private val games = listOf(
@@ -49,10 +54,22 @@ class MainActivity : Activity() {
         val consent = CheckBox(this).apply {
             text = "Согласен отправить сведения об установленных приложениях и игре администратору"
         }
+        val folderButton = Button(this).apply { text = "Выбрать папку игры" }
         val button = Button(this).apply { text = "Проверить устройство" }
         val status = TextView(this).apply { text = "Поддерживаются Free Fire и Free Fire MAX." }
-        box.addView(token); box.addView(consent); box.addView(button); box.addView(status)
+        box.addView(token)
+        box.addView(folderButton)
+        box.addView(consent)
+        box.addView(button)
+        box.addView(status)
         setContentView(box)
+
+        folderButton.setOnClickListener {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            startActivityForResult(intent, PICK_GAME_FOLDER)
+        }
 
         button.setOnClickListener {
             if (!consent.isChecked) { status.text = "Сначала подтверди согласие."; return@setOnClickListener }
@@ -61,9 +78,24 @@ class MainActivity : Activity() {
             status.text = "Проверяем доступные сведения…"
             thread {
                 try {
-                    val ok = send(buildReport(token.text.toString().trim()))
+                    val report = buildReport(token.text.toString().trim())
+                    val ok = send(report)
+                    val scan = report.optJSONObject("сканирование_папки_игры")
+
+                    val resultText = if (scan != null) {
+                        "Результат проверки файлов\n" +
+                        "Статус: ${scan.optString("статус", "неизвестно")}\n" +
+                        "Проверено файлов: ${scan.optInt("проверено_файлов", 0)}\n" +
+                        "Получено SHA-256: ${scan.optInt("получено_хешей", 0)}\n" +
+                        "Ошибок чтения: ${scan.optInt("ошибок_чтения", 0)}\n\n"
+                    } else {
+                        "Результаты сканирования отсутствуют.\n"
+                    }
+
                     runOnUiThread {
-                        status.text = if (ok) "Отчёт отправлен." else "Не удалось отправить отчёт. Проверь сервер и токен."
+                        status.text = resultText +
+                            if (ok) "Отчёт отправлен администратору."
+                            else "Не удалось отправить отчёт. Проверь сервер и токен."
                         button.isEnabled = true
                     }
                 } catch (e: Exception) {
@@ -73,6 +105,117 @@ class MainActivity : Activity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode == PICK_GAME_FOLDER && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            val flags = data.flags and (
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+
+            contentResolver.takePersistableUriPermission(uri, flags)
+            selectedTreeUri = uri
+            Toast.makeText(this, "Папка игры выбрана.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun scanSelectedFolder(): JSONObject {
+        val treeUri = selectedTreeUri
+            ?: return JSONObject()
+                .put("статус", "папка не выбрана")
+                .put("файлы", JSONArray())
+
+        val files = JSONArray()
+        var scanned = 0
+        var hashed = 0
+        var errors = 0
+        val maxFiles = 2000
+        val maxHashSize = 128L * 1024 * 1024
+
+        try {
+            val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+            val stack = mutableListOf(
+                DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootId) to ""
+            )
+
+            while (stack.isNotEmpty() && scanned < maxFiles) {
+                val (childrenUri, parentPath) = stack.removeAt(stack.lastIndex)
+
+                contentResolver.query(
+                    childrenUri,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                        DocumentsContract.Document.COLUMN_SIZE
+                    ),
+                    null, null, null
+                )?.use { cursor ->
+                    while (cursor.moveToNext() && scanned < maxFiles) {
+                        val id = cursor.getString(0)
+                        val name = cursor.getString(1) ?: "без имени"
+                        val mime = cursor.getString(2)
+                        val size = if (cursor.isNull(3)) -1L else cursor.getLong(3)
+                        val path = if (parentPath.isEmpty()) name else "$parentPath/$name"
+                        val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            stack.add(
+                                DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, id) to path
+                            )
+                        } else {
+                            scanned++
+                            var hash: String? = null
+
+                            if (size in 0..maxHashSize) {
+                                try {
+                                    val digest = MessageDigest.getInstance("SHA-256")
+                                    contentResolver.openInputStream(fileUri)?.use { input ->
+                                        val buffer = ByteArray(8192)
+                                        while (true) {
+                                            val count = input.read(buffer)
+                                            if (count == -1) break
+                                            digest.update(buffer, 0, count)
+                                        }
+                                    } ?: throw Exception("Файл недоступен")
+
+                                    hash = digest.digest().joinToString("") {
+                                        "%02X".format(it)
+                                    }
+                                    hashed++
+                                } catch (_: Exception) {
+                                    errors++
+                                }
+                            }
+
+                            files.put(JSONObject()
+                                .put("путь", path)
+                                .put("размер_байт", size)
+                                .put("sha256", hash ?: JSONObject.NULL)
+                                .put("хеш_проверен", hash != null))
+                        }
+                    }
+                }
+            }
+
+            return JSONObject()
+                .put("статус", "проверка завершена")
+                .put("проверено_файлов", scanned)
+                .put("получено_хешей", hashed)
+                .put("ошибок_чтения", errors)
+                .put("достигнут_лимит", scanned >= maxFiles)
+                .put("файлы", files)
+
+        } catch (e: Exception) {
+            return JSONObject()
+                .put("статус", "ошибка доступа: ${e.message ?: "неизвестная ошибка"}")
+                .put("проверено_файлов", scanned)
+                .put("файлы", files)
         }
     }
 
@@ -168,7 +311,8 @@ class MainActivity : Activity() {
             .put("installed_app_count", installed.size)
             .put("installed_apps", apps)
             .put("heuristic_flags", flags)
-            .put("scanner_version", "0.1.0")
+            .put("сканирование_папки_игры", scanSelectedFolder())
+            .put("scanner_version", "0.2.0")
             .put("limitations", "Package name/label heuristics only; not proof of cheating; no private app data or game memory access.")
     }
 
