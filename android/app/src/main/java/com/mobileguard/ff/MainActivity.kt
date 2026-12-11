@@ -18,9 +18,19 @@ class MainActivity : Activity() {
         "com.dts.freefiremax" to "Free Fire MAX"
     )
     private val markers = listOf(
+        // Инструменты изменения игровых данных
         "gameguardian", "game guardian", "gamekiller", "game killer",
-        "lucky patcher", "luckypatcher", "chelpus", "xposed",
-        "lsposed", "frida", "virtualxposed", "gamecih"
+        "gamecih", "cheat engine", "lucky patcher", "luckypatcher",
+        "sb game hacker", "game hacker",
+
+        // Фреймворки и внедрение кода
+        "xposed", "lsposed", "edxposed", "virtualxposed",
+        "frida", "substrate", "zygisk", "riru",
+        "magisk", "kernelsu",
+
+        // Виртуализация и модификация приложений
+        "virtualapp", "parallel space", "virtual master",
+        "app cloner", "apk editor", "mt manager"
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -75,9 +85,30 @@ class MainActivity : Activity() {
             val label = try { pm.getApplicationLabel(app).toString() } catch (_: Exception) { "" }
             apps.put(JSONObject().put("package", pkg).put("label", label))
             val matched = markers.filter { "$pkg $label".lowercase().contains(it) }
+
+            val highRisk = setOf(
+                "gameguardian", "game guardian", "gamekiller",
+                "game killer", "gamecih", "cheat engine",
+                "sb game hacker", "game hacker"
+            )
+            val mediumRisk = setOf(
+                "xposed", "lsposed", "edxposed",
+                "frida", "substrate", "virtualxposed",
+                "lucky patcher", "luckypatcher"
+            )
+
             if (matched.isNotEmpty()) {
-                flags.put(JSONObject().put("package", pkg).put("label", label)
-                    .put("matched_markers", JSONArray(matched)))
+                val risk = when {
+                    matched.any { it in highRisk } -> "high"
+                    matched.any { it in mediumRisk } -> "medium"
+                    else -> "info"
+                }
+
+                flags.put(JSONObject()
+                    .put("package", pkg)
+                    .put("label", label)
+                    .put("matched_markers", JSONArray(matched))
+                    .put("risk_level", risk))
             }
         }
         val gameResults = JSONArray()
