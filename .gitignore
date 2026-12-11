@@ -2,3 +2,4 @@ server/*.sqlite3
 server/.venv/
 android/.gradle/
 android/**/build/
+server/__pycache__/

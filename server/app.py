@@ -4,6 +4,7 @@ from functools import wraps
 from flask import Flask, request, jsonify, redirect, url_for, session, abort, render_template_string
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 256 * 1024
 app.secret_key = os.environ.get("SECRET_KEY", "dev-only-change-this")
 DB = os.environ.get("DATABASE_PATH", "mobileguard.sqlite3")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "change-me-now")
@@ -68,15 +69,41 @@ def create():
 @app.post("/api/mobile-report")
 def mobile_report():
     data = request.get_json(silent=True)
+
     if not isinstance(data, dict):
         return jsonify(error="invalid_json"), 400
-    token = str(data.get("token", ""))
+
+    token = data.get("token")
+    if not isinstance(token, str) or not token or len(token) > 100:
+        return jsonify(error="invalid_token"), 400
+
+    if not isinstance(data.get("device"), dict):
+        return jsonify(error="invalid_device"), 400
+
+    if not isinstance(data.get("games"), list):
+        return jsonify(error="invalid_games"), 400
+
+    if not isinstance(data.get("heuristic_flags"), list):
+        return jsonify(error="invalid_flags"), 400
+
+    if not isinstance(data.get("installed_apps"), list):
+        return jsonify(error="invalid_apps"), 400
+
+    if len(data["installed_apps"]) > 5000:
+        return jsonify(error="too_many_apps"), 400
+
     with connect() as c:
         if not c.execute("SELECT 1 FROM checks WHERE token=?", (token,)).fetchone():
             return jsonify(error="invalid_token"), 403
-        c.execute("INSERT INTO reports(token, received_at, payload) VALUES (?, ?, ?)",
-                  (token, datetime.now(timezone.utc).isoformat(), json.dumps(data, ensure_ascii=False)))
+
+        c.execute(
+            "INSERT INTO reports(token, received_at, payload) VALUES (?, ?, ?)",
+            (token, datetime.now(timezone.utc).isoformat(),
+             json.dumps(data, ensure_ascii=False))
+        )
+
     return jsonify(ok=True), 201
+
 
 @app.get("/report/<int:report_id>")
 @admin_only
